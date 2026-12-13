@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#090d16" />
+  <title>قياسي — مختبر PPG للنبض والضغط</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-2: #182234;
+      --border: #24324a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --pulse: #f43f5e;
+      --success: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+      line-height: 1.55;
+    }
+
+    .app {
+      max-width: 620px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 2px;
+    }
+
+    .topbar h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 800;
+    }
+
+    .topbar p {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      padding: 9px 6px;
+      border-radius: 9px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--surface-2);
+      color: var(--primary);
+      border: 1px solid var(--border);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 15px;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .card-title {
+      font-weight: 700;
+      font-size: 0.98rem;
+    }
+
+    .tag {
+      font-size: 0.7rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(244, 63, 94, 0.14);
+      color: #fda4af;
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      white-space: nowrap;
+    }
+
+    .tag-warn {
+      background: rgba(245, 158, 11, 0.14);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    canvas {
+      width: 100%;
+      display: block;
+      background: #060911;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+    }
+
+    #liveCanvas { height: 175px; }
+    #ensembleCanvas { height: 135px; }
+    #historyCanvas { height: 165px; }
+
+    .status-row {
+      margin-top: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.86rem;
+    }
+
+    .pill {
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--primary);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .bar-bg {
+      width: 100%;
+      height: 6px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--primary), var(--pulse));
+      transition: width 0.12s linear;
+    }
+
+    .btn-main {
+      width: 100%;
+      margin-top: 12px;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #04101d;
+      font-size: 1.02rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .btn-main:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-sub {
+      padding: 9px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+
+    .btn-sub:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-red {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .stat {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+
+    .stat-lbl {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .stat-val {
+      font-size: 1.45rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      margin: 2px 0;
+    }
+
+    .stat-unit {
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .alert-err {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      padding: 11px 12px;
+      border-radius: 12px;
+      font-size: 0.86rem;
+      display: none;
+    }
+
+    .bp-box {
+      margin-top: 10px;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    .bp-val {
+      font-size: 1.45rem;
+      font-weight: 900;
+      color: #fcd34d;
+      font-variant-numeric: tabular-nums;
+      margin: 4px 0;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field label {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .field input {
+      background: #0b101b;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      color: var(--text);
+      font-size: 1rem;
+      width: 100%;
+    }
+
+    .note {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+
+    th, td {
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 700;
+    }
+
+    .hidden { display: none !important; }
+    video { display: none; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div>
+        <h1>قياسي — مختبر PPG</h1>
+        <p>تحليل موجة النبض الضوئي والمعايرة الشخصية (Android Chrome)</p>
+      </div>
+      <span class="tag">60Hz DSP</span>
+    </div>
+
+    <div id="globalErr" class="alert-err"></div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="measure">1. القياس</button>
+      <button class="tab-btn" data-tab="calibration">2. المعايرة والضغط</button>
+      <button class="tab-btn" data-tab="history">3. السجل والمقارنة</button>
+    </div>
+
+    <div id="tab-measure" class="tab-panel" style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">الموجة الشريانية الضوئية الحية</span>
+          <span class="tag">PPG (not actual pressure)</span>
+        </div>
+
+        <canvas id="liveCanvas"></canvas>
+
+        <div class="status-row">
+          <span id="statusMsg">اضغط «بدء القياس» وضع طرف إصبعك برفق على الكاميرا الخلفية والفلاش.</span>
+          <span id="timerText" class="pill">30.0 ث</span>
+        </div>
+
+        <div class="bar-bg">
+          <div id="progBar" class="bar-fill"></div>
+        </div>
+
+        <button id="startBtn" class="btn-main">بدء القياس (30 ثانية)</button>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">نتائج التحليل</span>
+          <span id="rejectTag" class="tag hidden">قراءة مرفوضة</span>
+        </div>
+
+        <div id="rejectBox" class="alert-err" style="margin-bottom:10px;"></div>
+
+        <div class="grid-3">
+          <div class="stat">
+            <div class="stat-lbl">معدل النبض</div>
+            <div id="valHr" class="stat-val">—</div>
+            <div class="stat-unit">BPM</div>
+          </div>
+          <div class="stat">
+            <div class="stat-lbl">جودة الإشارة</div>
+            <div id="valSqi" class="stat-val">—</div>
+            <div class="stat-unit">SQI / 100</div>
+          </div>
+          <div class="stat">
+            <div class="stat-lbl">تقلب النبض</div>
+            <div id="valRmssd" class="stat-val">—</div>
+            <div class="stat-unit">RMSSD ms</div>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="card-head" style="margin-bottom:6px;">
+            <span class="note">متوسط شكل النبضة الواحدة المستخلصة (Ensemble Beat)</span>
+            <span id="valMorph" class="note"></span>
+          </div>
+          <canvas id="ensembleCanvas"></canvas>
+        </div>
+      </section>
+    </div>
+
+    <div id="tab-calibration" class="tab-panel hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">التقدير التجريبي لضغط الدم</span>
+          <span class="tag tag-warn">experimental estimate, not for medical decisions</span>
+        </div>
+
+        <div id="bpActiveBox" class="bp-box hidden">
+          <div class="note">النطاق التقديري النسبي بناءً على معايرتك الشخصية:</div>
+          <div id="bpRangeVal" class="bp-val"></div>
+          <div id="bpModelNote" class="note"></div>
+        </div>
+
+        <div id="bpLockedNote" class="note">
+          لا يتم عرض أي قيم لضغط الدم قبل حفظ معايرة واحدة على الأقل مأخوذة في نفس وقت قياس PPG مقبول باستخدام جهاز ضغط معتمد (Cuff). تنتهي صلاحية المعايرة بعد 7 أيام.
+        </div>
+
+        <div id="calInfoLine" class="note" style="margin-top:8px; color:#cbd5e1;"></div>
+
+        <div class="grid-2" style="margin-top:12px;">
+          <div class="field">
+            <label for="inSbp">الضغط الانقباضي من الجهاز (SBP)</label>
+            <input id="inSbp" type="number" inputmode="numeric" min="70" max="250" />
+          </div>
+          <div class="field">
+            <label for="inDbp">الضغط الانبساطي من الجهاز (DBP)</label>
+            <input id="inDbp" type="number" inputmode="numeric" min="40" max="150" />
+          </div>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+          <button id="saveCalBtn" class="btn-sub" disabled>حفظ معايرة مع آخر قياس PPG</button>
+          <button id="wipeCalBtn" class="btn-sub btn-red">مسح المعايرات</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="tab-history" class="tab-panel hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <section class="card">
+        <div class="card-head">
+          <span class="card-title">سجل القياسات والمقارنة</span>
+          <div style="display:flex; gap:6px;">
+            <button id="exportCsvBtn" class="btn-sub" style="padding:5px 10px; font-size:0.76rem;">تصدير CSV</button>
+            <button id="clearHistBtn" class="btn-sub btn-red" style="padding:5px 10px; font-size:0.76rem;">مسح</button>
+          </div>
+        </div>
+
+        <canvas id="historyCanvas"></canvas>
+        <div id="maeSummary" class="note" style="margin-top:8px;"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>الوقت</th>
+                <th>النبض</th>
+                <th>الجودة</th>
+                <th>تقدير الهاتف</th>
+                <th>جهاز الضغط</th>
+              </tr>
+            </thead>
+            <tbody id="histTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <video id="vid" playsinline muted></video>
+  <canvas id="proc" width="64" height="64" class="hidden"></canvas>
+
+  <script>
+    (() => {
+      const DURATION_MS = 30000;
+      const MIN_DURATION_MS = 25000;
+      const MIN_FRAMES = 360;
+      const TARGET_FS = 60;
+      const CAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+      const KEY_CAL = "qiyasi_cal_v1";
+      const KEY_HIST = "qiyasi_hist_v1";
+
+      const $ = id => document.getElementById(id);
+      const startBtn = $("startBtn");
+      const statusMsg = $("statusMsg");
+      const timerText = $("timerText");
+      const progBar = $("progBar");
+      const globalErr = $("globalErr");
+      const rejectTag = $("rejectTag");
+      const rejectBox = $("rejectBox");
+
+      const valHr = $("valHr");
+      const valSqi = $("valSqi");
+      const valRmssd = $("valRmssd");
+      const valMorph = $("valMorph");
+
+      const bpActiveBox = $("bpActiveBox");
+      const bpRangeVal = $("bpRangeVal");
+      const bpModelNote = $("bpModelNote");
+      const bpLockedNote = $("bpLockedNote");
+      const calInfoLine = $("calInfoLine");
+      const inSbp = $("inSbp");
+      const inDbp = $("inDbp");
+      const saveCalBtn = $("saveCalBtn");
+      const wipeCalBtn = $("wipeCalBtn");
+
+      const maeSummary = $("maeSummary");
+      const histTableBody = $("histTableBody");
+      const exportCsvBtn = $("exportCsvBtn");
+      const clearHistBtn = $("clearHistBtn");
+
+      const liveCanvas = $("liveCanvas");
+      const liveCtx = liveCanvas.getContext("2d");
+      const ensembleCanvas = $("ensembleCanvas");
+      const ensCtx = ensembleCanvas.getContext("2d");
+      const historyCanvas = $("historyCanvas");
+      const histCtx = historyCanvas.getContext("2d");
+
+      const vid = $("vid");
+      const proc = $("proc");
+      const procCtx = proc.getContext("2d", { willReadFrequently: true });
+
+      let recording = false;
+      let stream = null;
+      let track = null;
+      let vfcHandle = null;
+      let rafHandle = null;
+      let rawFrames = [];
+      let liveBuf = [];
+      let tStart = 0;
+      let latestAccepted = null;
+
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+          document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
+          btn.classList.add("active");
+          $("tab-" + btn.dataset.tab).classList.remove("hidden");
+          resizeAll();
+          renderHistory();
+        });
+      });
+
+      function fitCanvas(c) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const r = c.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          c.width = Math.floor(r.width * dpr);
+          c.height = Math.floor(r.height * dpr);
+        }
+      }
+
+      function resizeAll() {
+        fitCanvas(liveCanvas);
+        fitCanvas(ensembleCanvas);
+        fitCanvas(historyCanvas);
+        if (!recording) drawPlaceholder(liveCtx, liveCanvas, "في انتظار وضع الإصبع على الكاميرا والفلاش...");
+        if (!latestAccepted) drawPlaceholder(ensCtx, ensembleCanvas, "تظهر هنا موجة النبضة المتوسطة بعد القياس");
+      }
+
+      window.addEventListener("resize", resizeAll);
+
+      function showErr(msg) {
+        globalErr.textContent = msg;
+        globalErr.style.display = "block";
+      }
+
+      function hideErr() {
+        globalErr.textContent = "";
+        globalErr.style.display = "none";
+      }
+
+      function reject(reason) {
+        latestAccepted = null;
+        saveCalBtn.disabled = true;
+        valHr.textContent = "—";
+        valSqi.textContent = "—";
+        valRmssd.textContent = "—";
+        valMorph.textContent = "";
+        rejectTag.classList.remove("hidden");
+        rejectBox.textContent = "تم رفض القراءة: " + reason;
+        rejectBox.style.display = "block";
+        drawPlaceholder(ensCtx, ensembleCanvas, "تم رفض الإشارة لعدم كفاية الجودة");
+        updateCalView();
+      }
+
+      function clearOutput() {
+        valHr.textContent = "—";
+        valSqi.textContent = "—";
+        valRmssd.textContent = "—";
+        valMorph.textContent = "";
+        rejectTag.classList.add("hidden");
+        rejectBox.style.display = "none";
+        bpActiveBox.classList.add("hidden");
+        bpRangeVal.textContent = "";
+      }
+
+      async function openCameraTorch() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error("المتصفح لا يدعم الكاميرا. تأكد من فتح الرابط عبر HTTPS في Chrome على أندرويد.");
+        }
+
+        let s;
+        try {
+          s = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { exact: "environment" },
+              width: { ideal: 320 },
+              height: { ideal: 240 },
+              frameRate: { ideal: 60, min: 24 }
+            }
+          });
+        } catch (_) {
+          try {
+            s = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { facingMode: "environment", width: { ideal: 320 }, height: { ideal: 240 } }
+            });
+          } catch (e) {
+            if (e.name === "NotAllowedError" || e.name === "PermissionDeniedError") {
+              throw new Error("تم رفض إذن الكاميرا. فعّل الإذن من إعدادات المتصفح ثم أعد المحاولة.");
+            }
+            throw new Error("تعذر تشغيل الكاميرا الخلفية: " + (e.message || e.name));
+          }
+        }
+
+        const t = s.getVideoTracks()[0];
+        const caps = typeof t.getCapabilities === "function" ? t.getCapabilities() : {};
+        if (!caps.torch) {
+          s.getTracks().forEach(tr => tr.stop());
+          throw new Error("الفلاش (Torch) غير مدعوم على هذه العدسة في المتصفح.");
+        }
+
+        try {
+          await t.applyConstraints({ advanced: [{ torch: true }] });
+        } catch (e) {
+          s.getTracks().forEach(tr => tr.stop());
+          throw new Error("تعذر إضاءة الفلاش الخلفي: " + (e.message || e.name));
+        }
+
+        vid.srcObject = s;
+        await vid.play();
+        stream = s;
+        track = t;
+      }
+
+      async function closeCameraTorch() {
+        if (vfcHandle !== null && typeof vid.cancelVideoFrameCallback === "function") {
+          vid.cancelVideoFrameCallback(vfcHandle);
+          vfcHandle = null;
+        }
+        if (rafHandle !== null) {
+          cancelAnimationFrame(rafHandle);
+          rafHandle = null;
+        }
+        if (track) {
+          try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {}
+          track.stop();
+          track = null;
+        }
+        if (stream) {
+          stream.getTracks().forEach(tr => tr.stop());
+          stream = null;
+        }
+        vid.srcObject = null;
+      }
+
+      function sampleCenterRGB() {
+        if (vid.readyState < 2) return null;
+        const w = proc.width, h = proc.height;
+        procCtx.drawImage(vid, 0, 0, w, h);
+        const data = procCtx.getImageData(0, 0, w, h).data;
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let y = 16; y < 48; y++) {
+          for (let x = 16; x < 48; x++) {
+            const i = (y * w + x) * 4;
+            r += data[i];
+            g += data[i + 1];
+            b += data[i + 2];
+            n++;
+          }
+        }
+        return { r: r / n, g: g / n, b: b / n };
+      }
+
+      function hasFinger(rgb) {
+        return rgb.r > 130 && rgb.r > rgb.g * 1.35 && rgb.r > rgb.b * 1.8;
+      }
+
+      function analyzeSignal(frames) {
+        if (frames.length < MIN_FRAMES) {
+          return { ok: false, reason: "عدد الإطارات الملتقطة غير كافٍ." };
+        }
+        const span = frames[frames.length - 1].t - frames[0].t;
+        if (span < MIN_DURATION_MS) {
+          return { ok: false, reason: "مدة التسجيل الفعلي أقل من الحد المطلوب." };
+        }
+        const fingerRatio = frames.filter(f => f.finger).length / frames.length;
+        if (fingerRatio < 0.92) {
+          return { ok: false, reason: "تم رفع الإصبع أو عدم تغطية العدسة والفلاش بالكامل." };
+        }
+
+        const step = 1000 / TARGET_FS;
+        const t0 = frames[0].t;
+        const t1 = frames[frames.length - 1].t;
+        const resampled = [];
+        let j = 0;
+        for (let t = t0; t <= t1; t += step) {
+          while (j < frames.length - 2 && frames[j + 1].t < t) j++;
+          const a = frames[j], b = frames[j + 1];
+          const w = Math.min(1, Math.max(0, (t - a.t) / Math.max(1e-6, b.t - a.t)));
+          const r = a.r + w * (b.r - a.r);
+          const g = a.g + w * (b.g - a.g);
+          resampled.push(-(0.72 * r + 0.28 * g));
+        }
+
+        const sig = resampled.slice(TARGET_FS * 3);
+        if (sig.length < TARGET_FS * 15) {
+          return { ok: false, reason: "الإشارة المستقرة أقصر من 15 ثانية." };
+        }
+
+        const det = detrendMA(sig, Math.floor(TARGET_FS * 1.2));
+        const base = sig.map((v, i) => v - det[i]);
+        const halfSec = Math.floor(TARGET_FS * 0.5);
+        for (let i = halfSec; i < base.length; i++) {
+          if (Math.abs(base[i] - base[i - halfSec]) > 12) {
+            return { ok: false, reason: "تم اكتشاف حركة في الإصبع أثناء القياس." };
+          }
+        }
+
+        const clean = bandpass(det, TARGET_FS, 0.7, 4.0);
+        const rms = Math.sqrt(clean.reduce((s, v) => s + v * v, 0) / clean.length);
+        if (rms < 0.08 || rms > 26) {
+          return { ok: false, reason: "شدة النبض غير صالحة (خفف الضغط على العدسة)." };
+        }
+
+        const peaks = findPeaks(clean, TARGET_FS);
+        if (peaks.length < 10) {
+          return { ok: false, reason: "عدد النبضات الواضحة غير كافٍ." };
+        }
+
+        const ibis = [];
+        for (let i = 1; i < peaks.length; i++) {
+          const d = (peaks[i] - peaks[i - 1]) / TARGET_FS;
+          if (d >= 0.33 && d <= 1.5) ibis.push(d);
+        }
+        if (ibis.length < 8) {
+          return { ok: false, reason: "اضطراب أو ضوضاء تمنع حساب الفترات بين النبضات." };
+        }
+
+        const medIbi = median(ibis);
+        const bpm = 60 / medIbi;
+        if (bpm < 42 || bpm > 175) {
+          return { ok: false, reason: "معدل النبض خارج النطاق الفسيولوجي الطبيعي." };
+        }
+
+        let sqDiff = 0, diffN = 0;
+        for (let i = 1; i < ibis.length; i++) {
+          const diffMs = (ibis[i] - ibis[i - 1]) * 1000;
+          if (Math.abs(diffMs) < 250) {
+            sqDiff += diffMs * diffMs;
+            diffN++;
+          }
+        }
+        const rmssd = diffN > 2 ? Math.round(Math.sqrt(sqDiff / diffN)) : 0;
+
+        const pre = Math.floor(0.22 * TARGET_FS);
+        const post = Math.floor(0.42 * TARGET_FS);
+        const beats = [];
+        for (const p of peaks) {
+          if (p - pre >= 0 && p + post < clean.length) {
+            const seg = clean.slice(p - pre, p + post + 1);
+            const norm = Math.sqrt(seg.reduce((s, v) => s + v * v, 0)) || 1;
+            beats.push(seg.map(v => v / norm));
+          }
+        }
+        if (beats.length < 6) {
+          return { ok: false, reason: "تعذر تجميع نبضات مكتملة للتحليل." };
+        }
+
+        const bLen = beats[0].length;
+        const ensemble = new Array(bLen).fill(0);
+        for (const b of beats) {
+          for (let i = 0; i < bLen; i++) ensemble[i] += b[i] / beats.length;
+        }
+        const eNorm = Math.sqrt(ensemble.reduce((s, v) => s + v * v, 0)) || 1;
+        const unitEns = ensemble.map(v => v / eNorm);
+
+        let corrSum = 0;
+        for (const b of beats) {
+          let dot = 0;
+          for (let i = 0; i < bLen; i++) dot += b[i] * unitEns[i];
+          corrSum += Math.max(0, dot);
+        }
+        const morphCorr = corrSum / beats.length;
+
+        const meanIbi = ibis.reduce((a, b) => a + b, 0) / ibis.length;
+        const stdIbi = Math.sqrt(ibis.reduce((a, b) => a + (b - meanIbi) ** 2, 0) / ibis.length);
+        const rhythmScore = Math.max(0, Math.min(100, 100 * (1 - (stdIbi / meanIbi) / 0.22)));
+        const morphScore = Math.max(0, Math.min(100, ((morphCorr - 0.68) / 0.32) * 100));
+        const sqi = Math.round(0.45 * rhythmScore + 0.55 * morphScore);
+
+        if (sqi < 68) {
+          return { ok: false, reason: `جودة الإشارة منخفضة (${sqi}/100). ثبّت إصبعك دون ضغط قوي.` };
+        }
+
+        const feat = extractMorphology(ensemble, TARGET_FS, bpm);
+        if (!feat) {
+          return { ok: false, reason: "تعذر استخراج معالم الموجة الشريانية." };
+        }
+
+        return {
+          ok: true,
+          timestamp: Date.now(),
+          bpm: Math.round(bpm),
+          sqi,
+          rmssd,
+          ensemble,
+          features: feat
+        };
+      }
+
+      function extractMorphology(ens, fs, bpm) {
+        let peakIdx = 0;
+        for (let i = 1; i < ens.length; i++) {
+          if (ens[i] > ens[peakIdx]) peakIdx = i;
+        }
+        let footIdx = 0;
+        for (let i = 1; i < peakIdx; i++) {
+          if (ens[i] < ens[footIdx]) footIdx = i;
+        }
+        const amp = ens[peakIdx] - ens[footIdx];
+        if (amp <= 0 || peakIdx <= footIdx) return null;
+
+        const upstrokeTime = (peakIdx - footIdx) / fs;
+        const reflIdx = Math.min(ens.length - 1, peakIdx + Math.floor(0.18 * fs));
+        const reflectionRatio = (ens[reflIdx] - ens[footIdx]) / amp;
+
+        const d1 = [];
+        for (let i = 1; i < ens.length - 1; i++) d1.push((ens[i + 1] - ens[i - 1]) * 0.5 * fs);
+        const d2 = [];
+        for (let i = 1; i < d1.length - 1; i++) d2.push((d1[i + 1] - d1[i - 1]) * 0.5 * fs);
+
+        const aWave = Math.max(...d2.slice(0, Math.min(d2.length, peakIdx)));
+        const bWave = Math.min(...d2.slice(0, Math.min(d2.length, peakIdx + 6)));
+        const baRatio = aWave > 1e-6 ? bWave / aWave : -0.5;
+
+        return { bpm, upstrokeTime, reflectionRatio, baRatio };
+      }
+
+      function detrendMA(arr, hw) {
+        const out = new Array(arr.length);
+        const pref = new Float64Array(arr.length + 1);
+        for (let i = 0; i < arr.length; i++) pref[i + 1] = pref[i] + arr[i];
+        for (let i = 0; i < arr.length; i++) {
+          const a = Math.max(0, i - hw);
+          const b = Math.min(arr.length - 1, i + hw);
+          out[i] = arr[i] - (pref[b + 1] - pref[a]) / (b - a + 1);
+        }
+        return out;
+      }
+
+      function biquadCoeffs(type, fs, fc) {
+        const w0 = (2 * Math.PI * fc) / fs;
+        const alpha = Math.sin(w0) / Math.SQRT2;
+        const c = Math.cos(w0);
+        const a0 = 1 + alpha;
+        if (type === "lp") {
+          return { b0: (1 - c) / (2 * a0), b1: (1 - c) / a0, b2: (1 - c) / (2 * a0), a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
+        }
+        return { b0: (1 + c) / (2 * a0), b1: -(1 + c) / a0, b2: (1 + c) / (2 * a0), a1: (-2 * c) / a0, a2: (1 - alpha) / a0 };
+      }
+
+      function filterPass(x, c) {
+        const y = new Array(x.length).fill(0);
+        let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (let i = 0; i < x.length; i++) {
+          const x0 = x[i];
+          const y0 = c.b0 * x0 + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+          y[i] = y0; x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+        }
+        return y;
+      }
+
+      function filtfilt(x, c) {
+        return filterPass(filterPass(x, c).reverse(), c).reverse();
+      }
+
+      function bandpass(x, fs, lo, hi) {
+        return filtfilt(filtfilt(x, biquadCoeffs("hp", fs, lo)), biquadCoeffs("lp", fs, hi));
+      }
+
+      function findPeaks(sig, fs) {
+        const std = Math.sqrt(sig.reduce((s, v) => s + v * v, 0) / sig.length);
+        const thr = std * 0.45;
+        const dist = Math.floor(0.32 * fs);
+        const peaks = [];
+        for (let i = 2; i < sig.length - 2; i++) {
+          if (sig[i] > thr && sig[i] >= sig[i - 1] && sig[i] > sig[i + 1] && sig[i] >= sig[i - 2] && sig[i] > sig[i + 2]) {
+            if (!peaks.length || i - peaks[peaks.length - 1] >= dist) peaks.push(i);
+            else if (sig[i] > sig[peaks[peaks.length - 1]]) peaks[peaks.length - 1] = i;
+          }
+        }
+        return peaks;
+      }
+
+      function median(a) {
+        const s = [...a].sort((x, y) => x - y);
+        return s[Math.floor(s.length / 2)];
+      }
+
+      function drawGrid(ctx, w, h) {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+        ctx.lineWidth = 1;
+        for (let x = 0; x < w; x += 26) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+        for (let y = 0; y < h; y += 26) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      }
+
+      function drawPlaceholder(ctx, c, text) {
+        const w = c.width, h = c.height;
+        ctx.clearRect(0, 0, w, h);
+        drawGrid(ctx, w, h);
+        ctx.fillStyle = "#64748b";
+        ctx.font = `${Math.max(12, Math.floor(w * 0.023))}px system-ui`;
+        ctx.textAlign = "center";
+        ctx.fillText(text, w / 2, h / 2);
+      }
+
+      function drawWave(ctx, c, arr, color) {
+        const w = c.width, h = c.height;
+        ctx.clearRect(0, 0, w, h);
+        drawGrid(ctx, w, h);
+        if (arr.length < 6) return;
+        const maxA = Math.max(0.2, ...arr.map(v => Math.abs(v)));
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.6;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 7;
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i++) {
+          const x = (i / (arr.length - 1)) * w;
+          const y = h * 0.5 - (arr[i] / (maxA * 1.25)) * (h * 0.4);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function getValidCals() {
+        try {
+          const list = JSON.parse(localStorage.getItem(KEY_CAL) || "[]");
+          const now = Date.now();
+          const valid = list.filter(c => c && (now - c.timestamp) <= CAL_TTL_MS);
+          if (valid.length !== list.length) localStorage.setItem(KEY_CAL, JSON.stringify(valid));
+          return valid;
+        } catch (_) { return []; }
+      }
+
+      function estimateBP(feat, cals) {
+        let rSbp = 0, rDbp = 0, rBpm = 0, rUp = 0, rRefl = 0, rBa = 0;
+        for (const c of cals) {
+          rSbp += c.sbp; rDbp += c.dbp;
+          rBpm += c.features.bpm; rUp += c.features.upstrokeTime;
+          rRefl += c.features.reflectionRatio; rBa += c.features.baRatio;
+        }
+        const n = cals.length;
+        rSbp /= n; rDbp /= n; rBpm /= n; rUp /= n; rRefl /= n; rBa /= n;
+
+        const dUp = (rUp - feat.upstrokeTime) / Math.max(0.05, rUp);
+        const dHr = (feat.bpm - rBpm) / Math.max(40, rBpm);
+        const dRefl = feat.reflectionRatio - rRefl;
+        const dBa = feat.baRatio - rBa;
+
+        const deltaS = Math.max(-22, Math.min(22, 16 * dUp + 12 * dHr + 8 * dRefl + 6 * dBa));
+        const deltaD = Math.max(-15, Math.min(15, 10 * dUp + 9 * dHr + 6 * dRefl + 4 * dBa));
+
+        const estS = rSbp + deltaS;
+        const estD = rDbp + deltaD;
+        const margin = n >= 3 ? 7 : 10;
+
+        return {
+          sbpLow: Math.round(estS - margin),
+          sbpHigh: Math.round(estS + margin),
+          dbpLow: Math.round(estD - margin),
+          dbpHigh: Math.round(estD + margin),
+          sbpMid: Math.round(estS),
+          dbpMid: Math.round(estD),
+          margin,
+          refSbp: Math.round(rSbp),
+          refDbp: Math.round(rDbp)
+        };
+      }
+
+      function updateCalView() {
+        const cals = getValidCals();
+        if (!cals.length) {
+          calInfoLine.textContent = "حالة المعايرة: لا توجد معايرة صالحة حالياً.";
+          bpLockedNote.classList.remove("hidden");
+          bpActiveBox.classList.add("hidden");
+          bpRangeVal.textContent = "";
+          return;
+        }
+        const remDays = Math.max(0, 7 - (Date.now() - cals[cals.length - 1].timestamp) / 86400000).toFixed(1);
+        calInfoLine.textContent = `حالة المعايرة: نشطة (${cals.length} نقطة) — تنتهي خلال ${remDays} يوم.`;
+        bpLockedNote.classList.add("hidden");
+
+        if (latestAccepted) {
+          const est = estimateBP(latestAccepted.features, cals);
+          bpRangeVal.textContent = `${est.sbpLow}–${est.sbpHigh} / ${est.dbpLow}–${est.dbpHigh} mmHg`;
+          bpModelNote.textContent = `تقدير تجريبي نسبي (±${est.margin} mmHg) مقارنة بمرجعك (${est.refSbp}/${est.refDbp} mmHg) — ليس للاستخدام الطبي.`;
+          bpActiveBox.classList.remove("hidden");
+        } else {
+          bpActiveBox.classList.add("hidden");
+          bpRangeVal.textContent = "";
+        }
+      }
+
+      function getHist() {
+        try { return JSON.parse(localStorage.getItem(KEY_HIST) || "[]"); } catch (_) { return []; }
+      }
+
+      function saveHistRecord(rec) {
+        const list = getHist();
+        list.push(rec);
+        localStorage.setItem(KEY_HIST, JSON.stringify(list.slice(-40)));
+      }
+
+      function renderHistory() {
+        const list = getHist();
+        const w = historyCanvas.width, h = historyCanvas.height;
+        histCtx.clearRect(0, 0, w, h);
+        drawGrid(histCtx, w, h);
+
+        histTableBody.innerHTML = "";
+        let maeSum = 0, maeN = 0;
+
+        list.slice().reverse().forEach(item => {
+          if (item.cuffSbp && item.estSbpMid) {
+            maeSum += Math.abs(item.cuffSbp - item.estSbpMid);
+            maeN++;
+          }
+          const tr = document.createElement("tr");
+          const dt = new Date(item.timestamp);
+          const timeStr = dt.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+          tr.innerHTML = `
+            <td>${timeStr}</td>
+            <td>${item.bpm}</td>
+            <td>${item.sqi}%</td>
+            <td>${item.estText || "—"}</td>
+            <td>${item.cuffSbp ? `${item.cuffSbp}/${item.cuffDbp}` : "—"}</td>
+          `;
+          histTableBody.appendChild(tr);
+        });
+
+        maeSummary.textContent = maeN > 0
+          ? `متوسط الفارق المطلق للانقباضي (MAE) مقارنة بجهازك: ${(maeSum / maeN).toFixed(1)} mmHg (عبر ${maeN} مقارنة).`
+          : "أدخل قراءة جهاز الضغط في تبويب المعايرة لمقارنة دقة التقدير مع جهازك الفعلي.";
+
+        if (!list.length) return;
+        const padL = 34, padR = 14, padT = 16, padB = 20;
+        const pw = w - padL - padR, ph = h - padT - padB;
+        const vals = list.map(d => d.bpm);
+        const minV = Math.max(40, Math.min(...vals) - 8);
+        const maxV = Math.min(180, Math.max(...vals) + 8);
+        const span = Math.max(12, maxV - minV);
+
+        histCtx.strokeStyle = "#38bdf8";
+        histCtx.lineWidth = 2.4;
+        histCtx.beginPath();
+        list.forEach((d, i) => {
+          const x = list.length === 1 ? padL + pw / 2 : padL + (i / (list.length - 1)) * pw;
+          const y = padT + ph - ((d.bpm - minV) / span) * ph;
+          if (i === 0) histCtx.moveTo(x, y); else histCtx.lineTo(x, y);
+        });
+        histCtx.stroke();
+
+        list.forEach((d, i) => {
+          const x = list.length === 1 ? padL + pw / 2 : padL + (i / (list.length - 1)) * pw;
+          const y = padT + ph - ((d.bpm - minV) / span) * ph;
+          histCtx.fillStyle = "#f43f5e";
+          histCtx.beginPath();
+          histCtx.arc(x, y, 3.8, 0, Math.PI * 2);
+          histCtx.fill();
+        });
+      }
+
+      async function startSession() {
+        if (recording) return;
+        hideErr();
+        clearOutput();
+        saveCalBtn.disabled = true;
+        rawFrames = [];
+        liveBuf = [];
+        startBtn.disabled = true;
+        statusMsg.textContent = "جارٍ تشغيل الكاميرا الخلفية والفلاش...";
+
+        try {
+          await openCameraTorch();
+        } catch (e) {
+          showErr(e.message);
+          statusMsg.textContent = "تعذر بدء القياس.";
+          startBtn.disabled = false;
+          return;
+        }
+
+        recording = true;
+        tStart = performance.now();
+        statusMsg.textContent = "غطِّ الكاميرا الخلفية والفلاش بطرف إصبعك بلطف...";
+
+        const tick = (now) => {
+          if (!recording) return;
+          const elapsed = now - tStart;
+          const rem = Math.max(0, (DURATION_MS - elapsed) / 1000);
+          timerText.textContent = `${rem.toFixed(1)} ث`;
+          progBar.style.width = `${Math.min(100, (elapsed / DURATION_MS) * 100)}%`;
+
+          const rgb = sampleCenterRGB();
+          if (rgb) {
+            const finger = hasFinger(rgb);
+            rawFrames.push({ t: now, r: rgb.r, g: rgb.g, finger });
+            if (finger) {
+              statusMsg.textContent = "تم رصد النبض — حافظ على ثبات إصبعك...";
+              liveBuf.push(-(0.72 * rgb.r + 0.28 * rgb.g));
+              const view = detrendMA(liveBuf.slice(-240), 22);
+              drawWave(liveCtx, liveCanvas, view, "#f43f5e");
+            } else {
+              statusMsg.textContent = "ضع طرف إصبعك ليغطي الكاميرا والفلاش معاً!";
+            }
+          }
+
+          if (elapsed >= DURATION_MS) {
+            finishSession();
+            return;
+          }
+
+          if (typeof vid.requestVideoFrameCallback === "function") {
+            vfcHandle = vid.requestVideoFrameCallback(ts => tick(ts));
+          } else {
+            rafHandle = requestAnimationFrame(ts => tick(ts));
+          }
+        };
+
+        if (typeof vid.requestVideoFrameCallback === "function") {
+          vfcHandle = vid.requestVideoFrameCallback(ts => tick(ts));
+        } else {
+          rafHandle = requestAnimationFrame(ts => tick(ts));
+        }
+      }
+
+      async function finishSession() {
+        recording = false;
+        await closeCameraTorch();
+        timerText.textContent = "0.0 ث";
+        progBar.style.width = "100%";
+        startBtn.disabled = false;
+        statusMsg.textContent = "جارٍ تحليل الإشارة...";
+
+        const res = analyzeSignal(rawFrames);
+        if (!res.ok) {
+          reject(res.reason);
+          statusMsg.textContent = "تم رفض القراءة.";
+          return;
+        }
+
+        latestAccepted = res;
+        saveCalBtn.disabled = false;
+        valHr.textContent = String(res.bpm);
+        valSqi.textContent = String(res.sqi);
+        valRmssd.textContent = String(res.rmssd);
+        valMorph.textContent = `b/a: ${res.features.baRatio.toFixed(2)}`;
+        drawWave(ensCtx, ensembleCanvas, res.ensemble, "#10b981");
+        statusMsg.textContent = "اكتمل القياس بنجاح.";
+
+        const cals = getValidCals();
+        const est = cals.length ? estimateBP(res.features, cals) : null;
+        saveHistRecord({
+          timestamp: res.timestamp,
+          bpm: res.bpm,
+          sqi: res.sqi,
+          rmssd: res.rmssd,
+          estText: est ? `${est.sbpLow}-${est.sbpHigh}/${est.dbpLow}-${est.dbpHigh}` : null,
+          estSbpMid: est ? est.sbpMid : null,
+          cuffSbp: null,
+          cuffDbp: null
+        });
+
+        updateCalView();
+        renderHistory();
+      }
+
+      startBtn.addEventListener("click", startSession);
+
+      saveCalBtn.addEventListener("click", () => {
+        if (!latestAccepted) return;
+        const sbp = Number(inSbp.value);
+        const dbp = Number(inDbp.value);
+        if (!Number.isFinite(sbp) || !Number.isFinite(dbp) || sbp < 70 || sbp > 250 || dbp < 40 || dbp > 150 || sbp <= dbp) {
+          showErr("أدخل قراءة صحيحة من جهاز الضغط المعتمد (SBP أعلى من DBP).");
+          return;
+        }
+        hideErr();
+        const cals = getValidCals();
+        cals.push({ timestamp: Date.now(), sbp, dbp, features: latestAccepted.features });
+        localStorage.setItem(KEY_CAL, JSON.stringify(cals.slice(-10)));
+
+        const hist = getHist();
+        if (hist.length) {
+          hist[hist.length - 1].cuffSbp = sbp;
+          hist[hist.length - 1].cuffDbp = dbp;
+          localStorage.setItem(KEY_HIST, JSON.stringify(hist));
+        }
+
+        inSbp.value = "";
+        inDbp.value = "";
+        updateCalView();
+        renderHistory();
+      });
+
+      wipeCalBtn.addEventListener("click", () => {
+        localStorage.removeItem(KEY_CAL);
+        updateCalView();
+      });
+
+      clearHistBtn.addEventListener("click", () => {
+        localStorage.removeItem(KEY_HIST);
+        renderHistory();
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        const list = getHist();
+        if (!list.length) return;
+        const rows = ["timestamp,bpm,sqi,rmssd,estimated_bp,cuff_sbp,cuff_dbp"];
+        list.forEach(r => {
+          rows.push(`${new Date(r.timestamp).toISOString()},${r.bpm},${r.sqi},${r.rmssd},"${r.estText || ""}",${r.cuffSbp || ""},${r.cuffDbp || ""}`);
+        });
+        const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "qiyasi_ppg_experiments.csv";
+        a.click();
+      });
+
+      resizeAll();
+      updateCalView();
+      renderHistory();
+    })();
+  </script>
+</body>
+</html>
