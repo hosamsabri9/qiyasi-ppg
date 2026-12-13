@@ -124,6 +124,12 @@
       border-color: rgba(245, 158, 11, 0.35);
     }
 
+    .tag-ok {
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
     canvas {
       width: 100%;
       display: block;
@@ -136,8 +142,38 @@
     #ensembleCanvas { height: 135px; }
     #historyCanvas { height: 165px; }
 
+    .telemetry-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: #0b111e;
+      border: 1px solid #1e293b;
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lens-dot-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .lens-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #1e293b;
+      border: 2px solid #334155;
+      flex-shrink: 0;
+    }
+
     .status-row {
-      margin-top: 10px;
+      margin-top: 8px;
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 10px;
@@ -186,6 +222,12 @@
       font-size: 1.02rem;
       font-weight: 800;
       cursor: pointer;
+    }
+
+    .btn-main.stop-mode {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fecaca;
+      border: 1px solid rgba(239, 68, 68, 0.5);
     }
 
     .btn-main:disabled {
@@ -336,9 +378,9 @@
     <div class="topbar">
       <div>
         <h1>قياسي — مختبر PPG</h1>
-        <p>تحليل موجة النبض الضوئي والمعايرة الشخصية (Android Chrome)</p>
+        <p>تحليل موجة النبض الضوئي والمعايرة الشخصية (V2 Adaptive DSP)</p>
       </div>
-      <span class="tag">60Hz DSP</span>
+      <span class="tag tag-ok">V2.0</span>
     </div>
 
     <div id="globalErr" class="alert-err"></div>
@@ -358,8 +400,16 @@
 
         <canvas id="liveCanvas"></canvas>
 
+        <div class="telemetry-bar">
+          <div class="lens-dot-wrap">
+            <span id="lensDot" class="lens-dot"></span>
+            <span id="rgbReadout">R: — | G: — | B: —</span>
+          </div>
+          <span id="fpsReadout">FPS: —</span>
+        </div>
+
         <div class="status-row">
-          <span id="statusMsg">اضغط «بدء القياس» وضع طرف إصبعك برفق على الكاميرا الخلفية والفلاش.</span>
+          <span id="statusMsg">اضغط «بدء القياس» ثم غطِّ الكاميرا العلوية والفلاش بلطف؛ سيبدأ العد بعد ثبات إصبعك.</span>
           <span id="timerText" class="pill">30.0 ث</span>
         </div>
 
@@ -480,12 +530,11 @@
   <script>
     (() => {
       const DURATION_MS = 30000;
-      const MIN_DURATION_MS = 25000;
-      const MIN_FRAMES = 360;
+      const STABILIZE_MS = 1500;
       const TARGET_FS = 60;
       const CAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-      const KEY_CAL = "qiyasi_cal_v1";
-      const KEY_HIST = "qiyasi_hist_v1";
+      const KEY_CAL = "qiyasi_cal_v2";
+      const KEY_HIST = "qiyasi_hist_v2";
 
       const $ = id => document.getElementById(id);
       const startBtn = $("startBtn");
@@ -495,6 +544,9 @@
       const globalErr = $("globalErr");
       const rejectTag = $("rejectTag");
       const rejectBox = $("rejectBox");
+      const lensDot = $("lensDot");
+      const rgbReadout = $("rgbReadout");
+      const fpsReadout = $("fpsReadout");
 
       const valHr = $("valHr");
       const valSqi = $("valSqi");
@@ -527,15 +579,21 @@
       const proc = $("proc");
       const procCtx = proc.getContext("2d", { willReadFrequently: true });
 
-      let recording = false;
+      let phase = "IDLE"; // IDLE | WAITING_FINGER | RECORDING
       let stream = null;
       let track = null;
       let vfcHandle = null;
       let rafHandle = null;
       let rawFrames = [];
       let liveBuf = [];
-      let tStart = 0;
+      let liveSmooth = 0;
+      let liveBase = 0;
+      let fingerStableSince = 0;
+      let recStartTime = 0;
+      let lastFpsStamp = 0;
+      let fpsFrames = 0;
       let latestAccepted = null;
+      let lockedCameraSettings = false;
 
       document.querySelectorAll(".tab-btn").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -561,7 +619,7 @@
         fitCanvas(liveCanvas);
         fitCanvas(ensembleCanvas);
         fitCanvas(historyCanvas);
-        if (!recording) drawPlaceholder(liveCtx, liveCanvas, "في انتظار وضع الإصبع على الكاميرا والفلاش...");
+        if (phase === "IDLE") drawPlaceholder(liveCtx, liveCanvas, "في انتظار وضع الإصبع على الكاميرا والفلاش...");
         if (!latestAccepted) drawPlaceholder(ensCtx, ensembleCanvas, "تظهر هنا موجة النبضة المتوسطة بعد القياس");
       }
 
@@ -652,6 +710,21 @@
         track = t;
       }
 
+      async function tryLockCameraExposureAndFocus() {
+        if (!track || typeof track.getCapabilities !== "function") return;
+        const caps = track.getCapabilities();
+        const locks = [];
+        if (caps.exposureMode && caps.exposureMode.includes("manual")) locks.push({ exposureMode: "manual" });
+        if (caps.focusMode && caps.focusMode.includes("manual")) locks.push({ focusMode: "manual" });
+        if (caps.whiteBalanceMode && caps.whiteBalanceMode.includes("manual")) locks.push({ whiteBalanceMode: "manual" });
+
+        for (const constraint of locks) {
+          try {
+            await track.applyConstraints({ advanced: [constraint] });
+          } catch (_) {}
+        }
+      }
+
       async function closeCameraTorch() {
         if (vfcHandle !== null && typeof vid.cancelVideoFrameCallback === "function") {
           vid.cancelVideoFrameCallback(vfcHandle);
@@ -671,6 +744,7 @@
           stream = null;
         }
         vid.srcObject = null;
+        lensDot.style.background = "#1e293b";
       }
 
       function sampleCenterRGB() {
@@ -679,8 +753,8 @@
         procCtx.drawImage(vid, 0, 0, w, h);
         const data = procCtx.getImageData(0, 0, w, h).data;
         let r = 0, g = 0, b = 0, n = 0;
-        for (let y = 16; y < 48; y++) {
-          for (let x = 16; x < 48; x++) {
+        for (let y = 14; y < 50; y++) {
+          for (let x = 14; x < 50; x++) {
             const i = (y * w + x) * 4;
             r += data[i];
             g += data[i + 1];
@@ -692,26 +766,215 @@
       }
 
       function hasFinger(rgb) {
-        return rgb.r > 130 && rgb.r > rgb.g * 1.35 && rgb.r > rgb.b * 1.8;
+        const redStrong = rgb.r >= 95;
+        const redDominant = rgb.r > rgb.g * 1.25 && rgb.r > rgb.b * 1.45;
+        const notWhiteFlashLeak = !(rgb.g > 210 && rgb.b > 200);
+        return redStrong && redDominant && notWhiteFlashLeak;
+      }
+
+      function evaluateChannel(rawSeries, name, satRatio) {
+        const startCut = Math.floor(1.5 * TARGET_FS);
+        const endCut = Math.max(startCut + TARGET_FS * 10, rawSeries.length - Math.floor(0.5 * TARGET_FS));
+        const sig = rawSeries.slice(startCut, endCut);
+        if (sig.length < TARGET_FS * 12) return null;
+
+        const det = detrendMA(sig, Math.floor(TARGET_FS * 1.1));
+        const clean = bandpass(det, TARGET_FS, 0.7, 4.0);
+
+        const win = TARGET_FS * 2;
+        const chunkRms = [];
+        for (let i = 0; i + win <= clean.length; i += Math.floor(win / 2)) {
+          let s2 = 0;
+          for (let k = i; k < i + win; k++) s2 += clean[k] * clean[k];
+          chunkRms.push({ start: i, end: i + win, rms: Math.sqrt(s2 / win) });
+        }
+        if (chunkRms.length < 4) return null;
+
+        const medRms = median(chunkRms.map(c => c.rms));
+        if (medRms < 0.03) return null;
+
+        const badMask = new Uint8Array(clean.length);
+        for (const c of chunkRms) {
+          if (c.rms > medRms * 3.0) {
+            for (let k = c.start; k < c.end; k++) badMask[k] = 1;
+          }
+        }
+        const badCount = badMask.reduce((a, b) => a + b, 0);
+        const badRatio = badCount / clean.length;
+
+        const medVal = median(clean);
+        const mad = median(clean.map(v => Math.abs(v - medVal))) * 1.4826 || medRms;
+        const cap = Math.max(medRms * 2.5, mad * 3.5);
+        const clipped = clean.map((v, idx) => badMask[idx] ? 0 : Math.max(-cap, Math.min(cap, v)));
+
+        const minLag = Math.floor((60 / 175) * TARGET_FS);
+        const maxLag = Math.floor((60 / 42) * TARGET_FS);
+        let energy = 0;
+        for (let i = 0; i < clipped.length; i++) energy += clipped[i] * clipped[i];
+        if (energy < 1e-6) return null;
+
+        let bestLag = -1;
+        let bestAc = -1;
+        for (let lag = minLag; lag <= maxLag; lag++) {
+          let sum = 0;
+          let e1 = 0, e2 = 0;
+          const n = clipped.length - lag;
+          for (let i = 0; i < n; i++) {
+            const a = clipped[i], b = clipped[i + lag];
+            sum += a * b;
+            e1 += a * a;
+            e2 += b * b;
+          }
+          const denom = Math.sqrt(e1 * e2);
+          const ac = denom > 1e-9 ? sum / denom : 0;
+          if (ac > bestAc) {
+            bestAc = ac;
+            bestLag = lag;
+          }
+        }
+
+        const acBpm = bestLag > 0 ? (60 * TARGET_FS) / bestLag : 0;
+
+        const expectedDist = Math.max(Math.floor(0.32 * TARGET_FS), Math.floor(bestLag * 0.62));
+        const thr = Math.max(0.02, mad * 0.45);
+        const rawPeaks = [];
+        for (let i = 2; i < clean.length - 2; i++) {
+          if (badMask[i]) continue;
+          if (
+            clean[i] > thr &&
+            clean[i] < cap * 1.6 &&
+            clean[i] >= clean[i - 1] &&
+            clean[i] > clean[i + 1] &&
+            clean[i] >= clean[i - 2] &&
+            clean[i] > clean[i + 2]
+          ) {
+            if (!rawPeaks.length || i - rawPeaks[rawPeaks.length - 1] >= expectedDist) {
+              rawPeaks.push(i);
+            } else if (clean[i] > clean[rawPeaks[rawPeaks.length - 1]]) {
+              rawPeaks[rawPeaks.length - 1] = i;
+            }
+          }
+        }
+
+        if (rawPeaks.length < 8) {
+          return { name, sqi: 0, ac: bestAc, badRatio, reason: "عدد النبضات الواضحة غير كافٍ." };
+        }
+
+        const ibis = [];
+        const acPeriod = bestLag / TARGET_FS;
+        for (let i = 1; i < rawPeaks.length; i++) {
+          const d = (rawPeaks[i] - rawPeaks[i - 1]) / TARGET_FS;
+          if (d >= 0.33 && d <= 1.48 && Math.abs(d - acPeriod) / acPeriod < 0.35) {
+            ibis.push(d);
+          }
+        }
+        if (ibis.length < 7) {
+          return { name, sqi: 12, ac: bestAc, badRatio, reason: "اضطراب في انتظام النبض بسبب الحركة أو تغيّر الإضاءة." };
+        }
+
+        const medIbi = median(ibis);
+        const bpm = 60 / medIbi;
+
+        const pre = Math.floor(0.20 * TARGET_FS);
+        const post = Math.floor(0.40 * TARGET_FS);
+        const beats = [];
+        for (const p of rawPeaks) {
+          if (p - pre >= 0 && p + post < clean.length) {
+            let hasBad = false;
+            for (let k = p - pre; k <= p + post; k++) if (badMask[k]) { hasBad = true; break; }
+            if (hasBad) continue;
+            const seg = clean.slice(p - pre, p + post + 1);
+            const norm = Math.sqrt(seg.reduce((s, v) => s + v * v, 0)) || 1;
+            beats.push(seg.map(v => v / norm));
+          }
+        }
+
+        if (beats.length < 6) {
+          return { name, sqi: 15, ac: bestAc, badRatio, reason: "لم يتم استخلاص عدد كافٍ من النبضات النظيفة." };
+        }
+
+        const bLen = beats[0].length;
+        const initTemplate = new Array(bLen).fill(0);
+        for (let i = 0; i < bLen; i++) {
+          initTemplate[i] = median(beats.map(b => b[i]));
+        }
+        const tNorm = Math.sqrt(initTemplate.reduce((s, v) => s + v * v, 0)) || 1;
+        const unitT = initTemplate.map(v => v / tNorm);
+
+        const corrs = beats.map(b => {
+          let dot = 0;
+          for (let i = 0; i < bLen; i++) dot += b[i] * unitT[i];
+          return Math.max(0, dot);
+        });
+
+        const sortedCorrs = [...corrs].sort((a, b) => b - a);
+        const keepCount = Math.max(5, Math.floor(corrs.length * 0.8));
+        const topAvgCorr = sortedCorrs.slice(0, keepCount).reduce((a, b) => a + b, 0) / keepCount;
+
+        const ensemble = new Array(bLen).fill(0);
+        let usedBeats = 0;
+        const corrCutoff = sortedCorrs[keepCount - 1];
+        for (let k = 0; k < beats.length; k++) {
+          if (corrs[k] >= corrCutoff) {
+            for (let i = 0; i < bLen; i++) ensemble[i] += beats[k][i];
+            usedBeats++;
+          }
+        }
+        for (let i = 0; i < bLen; i++) ensemble[i] /= Math.max(1, usedBeats);
+
+        let sqDiff = 0, diffN = 0;
+        for (let i = 1; i < ibis.length; i++) {
+          const diffMs = (ibis[i] - ibis[i - 1]) * 1000;
+          if (Math.abs(diffMs) < 220) { sqDiff += diffMs * diffMs; diffN++; }
+        }
+        const rmssd = diffN > 2 ? Math.round(Math.sqrt(sqDiff / diffN)) : 0;
+
+        const meanIbi = ibis.reduce((a, b) => a + b, 0) / ibis.length;
+        const stdIbi = Math.sqrt(ibis.reduce((a, b) => a + (b - meanIbi) ** 2, 0) / ibis.length);
+        const rhythmScore = Math.max(0, Math.min(100, 100 * (1 - (stdIbi / meanIbi) / 0.25)));
+        const morphScore = Math.max(0, Math.min(100, ((topAvgCorr - 0.60) / 0.38) * 100));
+        const acScore = Math.max(0, Math.min(100, ((bestAc - 0.30) / 0.55) * 100));
+        const artifactPenalty = badRatio * 65;
+        const satPenalty = satRatio > 0.25 ? 25 : 0;
+
+        const sqi = Math.max(0, Math.min(100, Math.round(0.35 * acScore + 0.40 * morphScore + 0.25 * rhythmScore - artifactPenalty - satPenalty)));
+
+        const feat = extractMorphology(ensemble, TARGET_FS, bpm);
+        if (!feat) return { name, sqi: 0, ac: bestAc, badRatio, reason: "تعذر استخراج معالم الموجة." };
+
+        return {
+          name,
+          sqi,
+          ac: bestAc,
+          badRatio,
+          bpm: Math.round(bpm),
+          acBpm: Math.round(acBpm),
+          rmssd,
+          ensemble,
+          features: feat
+        };
       }
 
       function analyzeSignal(frames) {
-        if (frames.length < MIN_FRAMES) {
+        if (frames.length < 300) {
           return { ok: false, reason: "عدد الإطارات الملتقطة غير كافٍ." };
         }
         const span = frames[frames.length - 1].t - frames[0].t;
-        if (span < MIN_DURATION_MS) {
-          return { ok: false, reason: "مدة التسجيل الفعلي أقل من الحد المطلوب." };
+        if (span < 24000) {
+          return { ok: false, reason: "مدة التسجيل الفعلي أقصر من المطلوب." };
         }
         const fingerRatio = frames.filter(f => f.finger).length / frames.length;
-        if (fingerRatio < 0.92) {
-          return { ok: false, reason: "تم رفع الإصبع أو عدم تغطية العدسة والفلاش بالكامل." };
+        if (fingerRatio < 0.88) {
+          return { ok: false, reason: "لم يكن الإصبع مغطياً للعدسة والفلاش بشكل مستمر." };
         }
+
+        const rSatRatio = frames.filter(f => f.r >= 252).length / frames.length;
+        const gSatRatio = frames.filter(f => f.g >= 252).length / frames.length;
 
         const step = 1000 / TARGET_FS;
         const t0 = frames[0].t;
         const t1 = frames[frames.length - 1].t;
-        const resampled = [];
+        const chR = [], chG = [], chRG = [];
         let j = 0;
         for (let t = t0; t <= t1; t += step) {
           while (j < frames.length - 2 && frames[j + 1].t < t) j++;
@@ -719,112 +982,44 @@
           const w = Math.min(1, Math.max(0, (t - a.t) / Math.max(1e-6, b.t - a.t)));
           const r = a.r + w * (b.r - a.r);
           const g = a.g + w * (b.g - a.g);
-          resampled.push(-(0.72 * r + 0.28 * g));
+          chR.push(-r);
+          chG.push(-g);
+          chRG.push(-(0.55 * r + 0.45 * g));
         }
 
-        const sig = resampled.slice(TARGET_FS * 3);
-        if (sig.length < TARGET_FS * 15) {
-          return { ok: false, reason: "الإشارة المستقرة أقصر من 15 ثانية." };
+        const candidates = [
+          evaluateChannel(chR, "Red", rSatRatio),
+          evaluateChannel(chG, "Green", gSatRatio),
+          evaluateChannel(chRG, "R+G", Math.min(rSatRatio, gSatRatio))
+        ].filter(Boolean);
+
+        if (!candidates.length) {
+          return { ok: false, reason: "الإشارة ضعيفة جداً أو مشبعة بالضوء. خفف ضغط إصبعك وحركه قليلاً." };
         }
 
-        const det = detrendMA(sig, Math.floor(TARGET_FS * 1.2));
-        const base = sig.map((v, i) => v - det[i]);
-        const halfSec = Math.floor(TARGET_FS * 0.5);
-        for (let i = halfSec; i < base.length; i++) {
-          if (Math.abs(base[i] - base[i - halfSec]) > 12) {
-            return { ok: false, reason: "تم اكتشاف حركة في الإصبع أثناء القياس." };
-          }
-        }
+        candidates.sort((a, b) => b.sqi - a.sqi);
+        const best = candidates[0];
 
-        const clean = bandpass(det, TARGET_FS, 0.7, 4.0);
-        const rms = Math.sqrt(clean.reduce((s, v) => s + v * v, 0) / clean.length);
-        if (rms < 0.08 || rms > 26) {
-          return { ok: false, reason: "شدة النبض غير صالحة (خفف الضغط على العدسة)." };
+        if (best.badRatio > 0.35) {
+          return { ok: false, reason: "تم رصد حركة أو تغيّر إضاءة متكرر أثناء القياس. ثبّت يدك على سطح ثابت." };
         }
-
-        const peaks = findPeaks(clean, TARGET_FS);
-        if (peaks.length < 10) {
-          return { ok: false, reason: "عدد النبضات الواضحة غير كافٍ." };
+        if (best.ac < 0.38 || best.sqi < 60 || !best.bpm) {
+          const satHint = rSatRatio > 0.3 ? " (القناة الحمراء مشبّعة بالضوء — حرّك إصبعك مليمتراً عن الفلاش)" : "";
+          return { ok: false, reason: `جودة الإشارة منخفضة (${best.sqi}/100). ثبّت إصبعك برفق دون ضغط قوي.${satHint}` };
         }
-
-        const ibis = [];
-        for (let i = 1; i < peaks.length; i++) {
-          const d = (peaks[i] - peaks[i - 1]) / TARGET_FS;
-          if (d >= 0.33 && d <= 1.5) ibis.push(d);
-        }
-        if (ibis.length < 8) {
-          return { ok: false, reason: "اضطراب أو ضوضاء تمنع حساب الفترات بين النبضات." };
-        }
-
-        const medIbi = median(ibis);
-        const bpm = 60 / medIbi;
-        if (bpm < 42 || bpm > 175) {
-          return { ok: false, reason: "معدل النبض خارج النطاق الفسيولوجي الطبيعي." };
-        }
-
-        let sqDiff = 0, diffN = 0;
-        for (let i = 1; i < ibis.length; i++) {
-          const diffMs = (ibis[i] - ibis[i - 1]) * 1000;
-          if (Math.abs(diffMs) < 250) {
-            sqDiff += diffMs * diffMs;
-            diffN++;
-          }
-        }
-        const rmssd = diffN > 2 ? Math.round(Math.sqrt(sqDiff / diffN)) : 0;
-
-        const pre = Math.floor(0.22 * TARGET_FS);
-        const post = Math.floor(0.42 * TARGET_FS);
-        const beats = [];
-        for (const p of peaks) {
-          if (p - pre >= 0 && p + post < clean.length) {
-            const seg = clean.slice(p - pre, p + post + 1);
-            const norm = Math.sqrt(seg.reduce((s, v) => s + v * v, 0)) || 1;
-            beats.push(seg.map(v => v / norm));
-          }
-        }
-        if (beats.length < 6) {
-          return { ok: false, reason: "تعذر تجميع نبضات مكتملة للتحليل." };
-        }
-
-        const bLen = beats[0].length;
-        const ensemble = new Array(bLen).fill(0);
-        for (const b of beats) {
-          for (let i = 0; i < bLen; i++) ensemble[i] += b[i] / beats.length;
-        }
-        const eNorm = Math.sqrt(ensemble.reduce((s, v) => s + v * v, 0)) || 1;
-        const unitEns = ensemble.map(v => v / eNorm);
-
-        let corrSum = 0;
-        for (const b of beats) {
-          let dot = 0;
-          for (let i = 0; i < bLen; i++) dot += b[i] * unitEns[i];
-          corrSum += Math.max(0, dot);
-        }
-        const morphCorr = corrSum / beats.length;
-
-        const meanIbi = ibis.reduce((a, b) => a + b, 0) / ibis.length;
-        const stdIbi = Math.sqrt(ibis.reduce((a, b) => a + (b - meanIbi) ** 2, 0) / ibis.length);
-        const rhythmScore = Math.max(0, Math.min(100, 100 * (1 - (stdIbi / meanIbi) / 0.22)));
-        const morphScore = Math.max(0, Math.min(100, ((morphCorr - 0.68) / 0.32) * 100));
-        const sqi = Math.round(0.45 * rhythmScore + 0.55 * morphScore);
-
-        if (sqi < 68) {
-          return { ok: false, reason: `جودة الإشارة منخفضة (${sqi}/100). ثبّت إصبعك دون ضغط قوي.` };
-        }
-
-        const feat = extractMorphology(ensemble, TARGET_FS, bpm);
-        if (!feat) {
-          return { ok: false, reason: "تعذر استخراج معالم الموجة الشريانية." };
+        if (best.bpm < 42 || best.bpm > 175) {
+          return { ok: false, reason: "معدل النبض المحسوب خارج النطاق الطبيعي." };
         }
 
         return {
           ok: true,
           timestamp: Date.now(),
-          bpm: Math.round(bpm),
-          sqi,
-          rmssd,
-          ensemble,
-          features: feat
+          channel: best.name,
+          bpm: best.bpm,
+          sqi: best.sqi,
+          rmssd: best.rmssd,
+          ensemble: best.ensemble,
+          features: best.features
         };
       }
 
@@ -849,8 +1044,10 @@
         const d2 = [];
         for (let i = 1; i < d1.length - 1; i++) d2.push((d1[i + 1] - d1[i - 1]) * 0.5 * fs);
 
-        const aWave = Math.max(...d2.slice(0, Math.min(d2.length, peakIdx)));
-        const bWave = Math.min(...d2.slice(0, Math.min(d2.length, peakIdx + 6)));
+        const sliceA = d2.slice(0, Math.max(2, Math.min(d2.length, peakIdx)));
+        const sliceB = d2.slice(0, Math.max(2, Math.min(d2.length, peakIdx + 6)));
+        const aWave = Math.max(...sliceA);
+        const bWave = Math.min(...sliceB);
         const baRatio = aWave > 1e-6 ? bWave / aWave : -0.5;
 
         return { bpm, upstrokeTime, reflectionRatio, baRatio };
@@ -898,21 +1095,8 @@
         return filtfilt(filtfilt(x, biquadCoeffs("hp", fs, lo)), biquadCoeffs("lp", fs, hi));
       }
 
-      function findPeaks(sig, fs) {
-        const std = Math.sqrt(sig.reduce((s, v) => s + v * v, 0) / sig.length);
-        const thr = std * 0.45;
-        const dist = Math.floor(0.32 * fs);
-        const peaks = [];
-        for (let i = 2; i < sig.length - 2; i++) {
-          if (sig[i] > thr && sig[i] >= sig[i - 1] && sig[i] > sig[i + 1] && sig[i] >= sig[i - 2] && sig[i] > sig[i + 2]) {
-            if (!peaks.length || i - peaks[peaks.length - 1] >= dist) peaks.push(i);
-            else if (sig[i] > sig[peaks[peaks.length - 1]]) peaks[peaks.length - 1] = i;
-          }
-        }
-        return peaks;
-      }
-
       function median(a) {
+        if (!a.length) return 0;
         const s = [...a].sort((x, y) => x - y);
         return s[Math.floor(s.length / 2)];
       }
@@ -939,7 +1123,9 @@
         ctx.clearRect(0, 0, w, h);
         drawGrid(ctx, w, h);
         if (arr.length < 6) return;
-        const maxA = Math.max(0.2, ...arr.map(v => Math.abs(v)));
+        const absSorted = arr.map(v => Math.abs(v)).sort((a, b) => a - b);
+        const scaleRef = Math.max(0.15, absSorted[Math.floor(absSorted.length * 0.95)] || 0.15);
+
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = 2.6;
@@ -948,7 +1134,8 @@
         ctx.beginPath();
         for (let i = 0; i < arr.length; i++) {
           const x = (i / (arr.length - 1)) * w;
-          const y = h * 0.5 - (arr[i] / (maxA * 1.25)) * (h * 0.4);
+          const clamped = Math.max(-scaleRef * 1.4, Math.min(scaleRef * 1.4, arr[i]));
+          const y = h * 0.5 - (clamped / (scaleRef * 1.6)) * (h * 0.42);
           if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
         ctx.stroke();
@@ -1093,13 +1280,38 @@
         });
       }
 
+      async function cancelSession() {
+        phase = "IDLE";
+        await closeCameraTorch();
+        startBtn.textContent = "بدء القياس (30 ثانية)";
+        startBtn.classList.remove("stop-mode");
+        startBtn.disabled = false;
+        timerText.textContent = "30.0 ث";
+        progBar.style.width = "0%";
+        statusMsg.textContent = "تم إيقاف القياس.";
+        rgbReadout.textContent = "R: — | G: — | B: —";
+        fpsReadout.textContent = "FPS: —";
+        drawPlaceholder(liveCtx, liveCanvas, "في انتظار وضع الإصبع على الكاميرا والفلاش...");
+      }
+
       async function startSession() {
-        if (recording) return;
+        if (phase !== "IDLE") {
+          await cancelSession();
+          return;
+        }
+
         hideErr();
         clearOutput();
         saveCalBtn.disabled = true;
         rawFrames = [];
         liveBuf = [];
+        liveSmooth = 0;
+        liveBase = 0;
+        fingerStableSince = 0;
+        lockedCameraSettings = false;
+        lastFpsStamp = performance.now();
+        fpsFrames = 0;
+
         startBtn.disabled = true;
         statusMsg.textContent = "جارٍ تشغيل الكاميرا الخلفية والفلاش...";
 
@@ -1112,34 +1324,83 @@
           return;
         }
 
-        recording = true;
-        tStart = performance.now();
-        statusMsg.textContent = "غطِّ الكاميرا الخلفية والفلاش بطرف إصبعك بلطف...";
+        phase = "WAITING_FINGER";
+        startBtn.disabled = false;
+        startBtn.textContent = "إيقاف القياس";
+        startBtn.classList.add("stop-mode");
+        timerText.textContent = "انتظار";
+        progBar.style.width = "0%";
+        statusMsg.textContent = "ضع بطن إصبعك برفق على الكاميرا العلوية والفلاش لتبدأ الـ 30 ثانية...";
 
         const tick = (now) => {
-          if (!recording) return;
-          const elapsed = now - tStart;
-          const rem = Math.max(0, (DURATION_MS - elapsed) / 1000);
-          timerText.textContent = `${rem.toFixed(1)} ث`;
-          progBar.style.width = `${Math.min(100, (elapsed / DURATION_MS) * 100)}%`;
+          if (phase === "IDLE") return;
+
+          fpsFrames++;
+          if (now - lastFpsStamp >= 500) {
+            const fps = Math.round((fpsFrames * 1000) / (now - lastFpsStamp));
+            fpsReadout.textContent = `FPS: ${fps}`;
+            fpsFrames = 0;
+            lastFpsStamp = now;
+          }
 
           const rgb = sampleCenterRGB();
           if (rgb) {
-            const finger = hasFinger(rgb);
-            rawFrames.push({ t: now, r: rgb.r, g: rgb.g, finger });
-            if (finger) {
-              statusMsg.textContent = "تم رصد النبض — حافظ على ثبات إصبعك...";
-              liveBuf.push(-(0.72 * rgb.r + 0.28 * rgb.g));
-              const view = detrendMA(liveBuf.slice(-240), 22);
-              drawWave(liveCtx, liveCanvas, view, "#f43f5e");
-            } else {
-              statusMsg.textContent = "ضع طرف إصبعك ليغطي الكاميرا والفلاش معاً!";
-            }
-          }
+            const rInt = Math.round(rgb.r), gInt = Math.round(rgb.g), bInt = Math.round(rgb.b);
+            lensDot.style.background = `rgb(${rInt}, ${gInt}, ${bInt})`;
+            rgbReadout.textContent = `R:${rInt} G:${gInt} B:${bInt}`;
 
-          if (elapsed >= DURATION_MS) {
-            finishSession();
-            return;
+            const finger = hasFinger(rgb);
+            const liveVal = rgb.r >= 250 ? -rgb.g : -(0.55 * rgb.r + 0.45 * rgb.g);
+
+            if (phase === "WAITING_FINGER") {
+              if (finger) {
+                if (!fingerStableSince) fingerStableSince = now;
+                const held = now - fingerStableSince;
+                const left = Math.max(0, (STABILIZE_MS - held) / 1000).toFixed(1);
+                statusMsg.textContent = `تم رصد الإصبع — ثبّت يدك للبدء خلال ${left} ث...`;
+                if (held >= STABILIZE_MS) {
+                  phase = "RECORDING";
+                  recStartTime = now;
+                  rawFrames = [];
+                  liveBuf = [];
+                  liveBase = liveVal;
+                  liveSmooth = 0;
+                  if (!lockedCameraSettings) {
+                    lockedCameraSettings = true;
+                    tryLockCameraExposureAndFocus();
+                  }
+                }
+              } else {
+                fingerStableSince = 0;
+                statusMsg.textContent = "غطِّ الكاميرا العلوية والفلاش بالكامل بطرف إصبعك (انتظر تحوّل الدائرة للأحمر).";
+              }
+            } else if (phase === "RECORDING") {
+              const elapsed = now - recStartTime;
+              const rem = Math.max(0, (DURATION_MS - elapsed) / 1000);
+              timerText.textContent = `${rem.toFixed(1)} ث`;
+              progBar.style.width = `${Math.min(100, (elapsed / DURATION_MS) * 100)}%`;
+
+              rawFrames.push({ t: now, r: rgb.r, g: rgb.g, finger });
+
+              if (finger) {
+                statusMsg.textContent = rInt >= 252
+                  ? "جارٍ التسجيل (الإضاءة قوية جداً — لا تضغط بقوة)..."
+                  : "جارٍ التسجيل — حافظ على ثبات يدك تماماً...";
+                liveBase = liveBase * 0.94 + liveVal * 0.06;
+                const ac = liveVal - liveBase;
+                liveSmooth = liveSmooth * 0.65 + ac * 0.35;
+                liveBuf.push(liveSmooth);
+                if (liveBuf.length > 220) liveBuf.shift();
+                drawWave(liveCtx, liveCanvas, liveBuf, "#f43f5e");
+              } else {
+                statusMsg.textContent = "تحذير: تحرك الإصبع عن العدسة!";
+              }
+
+              if (elapsed >= DURATION_MS) {
+                finishSession();
+                return;
+              }
+            }
           }
 
           if (typeof vid.requestVideoFrameCallback === "function") {
@@ -1157,12 +1418,14 @@
       }
 
       async function finishSession() {
-        recording = false;
+        phase = "IDLE";
         await closeCameraTorch();
         timerText.textContent = "0.0 ث";
         progBar.style.width = "100%";
+        startBtn.textContent = "بدء القياس (30 ثانية)";
+        startBtn.classList.remove("stop-mode");
         startBtn.disabled = false;
-        statusMsg.textContent = "جارٍ تحليل الإشارة...";
+        statusMsg.textContent = "جارٍ تحليل القنوات واستخلاص النبضة...";
 
         const res = analyzeSignal(rawFrames);
         if (!res.ok) {
@@ -1176,9 +1439,9 @@
         valHr.textContent = String(res.bpm);
         valSqi.textContent = String(res.sqi);
         valRmssd.textContent = String(res.rmssd);
-        valMorph.textContent = `b/a: ${res.features.baRatio.toFixed(2)}`;
+        valMorph.textContent = `القناة: ${res.channel} | b/a: ${res.features.baRatio.toFixed(2)}`;
         drawWave(ensCtx, ensembleCanvas, res.ensemble, "#10b981");
-        statusMsg.textContent = "اكتمل القياس بنجاح.";
+        statusMsg.textContent = `اكتمل القياس بنجاح (أفضل قناة: ${res.channel}).`;
 
         const cals = getValidCals();
         const est = cals.length ? estimateBP(res.features, cals) : null;
